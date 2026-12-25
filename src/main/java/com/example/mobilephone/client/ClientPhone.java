@@ -16,10 +16,25 @@ public final class ClientPhone {
     static long toastUntil;
     private static boolean ringingNow;
 
+    public static void video(byte[] data) { Video.receive(data); }
+
     public static void receive(CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
+        if (tag.contains("tg")) {
+            TelegramScreen.state = tag.getCompound("tg");
+            String alert = TelegramScreen.state.getString("alert");
+            if (!alert.isEmpty() && mc.player != null && !state.getBoolean("quiet")) {
+                mc.player.displayClientMessage(Component.literal("[Telegram] " + alert), true);
+                if (!state.getBoolean("mute")) Tunes.notification(state.getInt("note"));
+            }
+            return;
+        }
         String before = state.getCompound("call").getString("state");
         state = tag;
+        if (!tag.getCompound("call").getString("state").equals("active")) {
+            Video.stop();
+            Video.forget();
+        }
         String now = tag.getCompound("call").getString("state");
         String text = tag.getString("toast");
         if (!text.isEmpty()) {

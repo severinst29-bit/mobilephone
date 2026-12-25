@@ -24,10 +24,24 @@ public final class Server {
 
     private static final Map<UUID, Call> CALLS = new HashMap<>();
 
-    static void reset() { CALLS.clear(); }
+    static void reset() { Telegram.reset(); CALLS.clear(); LAST_FRAME.clear(); }
+
+    private static final Map<UUID, Long> LAST_FRAME = new HashMap<>();
+
+    /** Кадр получает только собеседник в принятом вызове, не чаще ~6 раз в секунду. */
+    static void video(ServerPlayer p, byte[] data) {
+        Call c = CALLS.get(p.getUUID());
+        if (c == null || !c.active || data.length != Net.FRAME) return;
+        long now = System.currentTimeMillis();
+        if (now - LAST_FRAME.getOrDefault(p.getUUID(), 0L) < 150) return;
+        LAST_FRAME.put(p.getUUID(), now);
+        ServerPlayer other = p.server.getPlayerList().getPlayer(c.other(p.getUUID()));
+        if (other != null) Net.CHANNEL.send(new Net.VideoDown(data), PacketDistributor.PLAYER.with(other));
+    }
 
     static void handle(ServerPlayer p, Net.Action m) {
         if (!PhoneItem.has(p)) return;
+        if (m.type().startsWith("tg_")) { Telegram.handle(p, m); return; }
         PhoneData data = PhoneData.get(p.server);
         CompoundTag me = data.player(p.getUUID());
         String toast = "";

@@ -11,12 +11,20 @@ import java.util.UUID;
 public class PhoneData extends SavedData {
     private final CompoundTag players;
 
+    CompoundTag chats = new CompoundTag();
+
     private PhoneData(CompoundTag players) { this.players = players; }
+
+    CompoundTag players() { return players; }
 
     public static PhoneData get(MinecraftServer server) {
         return server.overworld().getDataStorage().computeIfAbsent(new SavedData.Factory<>(
                 () -> new PhoneData(new CompoundTag()),
-                (tag, registries) -> new PhoneData(tag.getCompound("players")),
+                (tag, registries) -> {
+                    PhoneData data = new PhoneData(tag.getCompound("players"));
+                    data.chats = tag.getCompound("chats");
+                    return data;
+                },
                 DataFixTypes.SAVED_DATA_FORCED_CHUNKS), "mobilephone");
     }
 
@@ -40,6 +48,7 @@ public class PhoneData extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.put("players", players.copy());
+        tag.put("chats", chats.copy());
         return tag;
     }
 }

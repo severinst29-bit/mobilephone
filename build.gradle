@@ -2,7 +2,7 @@ plugins {
     id 'java'
     id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
 }
-version = '1.2.0+1.21.1'
+version = '1.4.0+1.21.1'
 group = 'com.example.mobilephone'
 base { archivesName = 'mobilephone' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)

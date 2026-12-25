@@ -100,6 +100,7 @@ public class PhoneScreen extends Screen {
         mx = mouseX;
         my = mouseY;
         hits.clear();
+        Video.capture();
         first.visible = second.visible = false;
         g.fill(0, 0, width, height, 0x60000000);
         g.pose().pushPose();
@@ -130,10 +131,16 @@ public class PhoneScreen extends Screen {
 
     private void drawCall(GuiGraphics g, CompoundTag call, int mouseX, int mouseY, float pt) {
         String state = call.getString("state");
-        center(g, state.equals("in") ? "Входящий вызов" : state.equals("out") ? "Вызываем..." : "Разговор",
-                x + W / 2, y + 32, 0xFFAAB0C0);
-        center(g, call.getString("name"), x + W / 2, y + 46, 0xFFFFFFFF);
-        center(g, call.getString("number"), x + W / 2, y + 58, 0xFFAAB0C0);
+        net.minecraft.resources.ResourceLocation remote = Video.remote();
+        boolean video = state.equals("active") && remote != null;
+        if (video) {
+            g.blit(remote, x + 8, y + 30, 128, 96, 0, 0, Net.VIDEO_W, Net.VIDEO_H, Net.VIDEO_W, Net.VIDEO_H);
+        } else {
+            center(g, state.equals("in") ? "Входящий вызов" : state.equals("out") ? "Вызываем..." : "Разговор",
+                    x + W / 2, y + 32, 0xFFAAB0C0);
+            center(g, call.getString("name"), x + W / 2, y + 46, 0xFFFFFFFF);
+            center(g, call.getString("number"), x + W / 2, y + 58, 0xFFAAB0C0);
+        }
         if (state.equals("in")) {
             button(g, x + 14, y + 176, 54, 26, GREEN, "Принять", () -> send("accept", "", ""));
             button(g, x + 76, y + 176, 54, 26, RED, "Отклонить", () -> send("decline", "", ""));
@@ -146,13 +153,23 @@ public class PhoneScreen extends Screen {
             List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
             for (int i = 0; i < chat.size(); i++)
                 lines.addAll(font.split(Component.literal(chat.getString(i)), W - 16));
-            int cy = y + 74;
-            for (int i = Math.max(0, lines.size() - 9); i < lines.size(); i++, cy += 10)
+            int cy = y + (video ? 130 : 74);
+            int rows = video ? 4 : 9;
+            for (int i = Math.max(0, lines.size() - rows); i < lines.size(); i++, cy += 10)
                 g.drawString(font, lines.get(i), x + 8, cy, 0xFFFFFFFF, false);
             first.setY(y + 176);
             field(g, first, "Сообщение, Enter", mouseX, mouseY, pt);
         }
-        button(g, x + 40, y + 200, 64, 22, RED, "Завершить", () -> send("hangup", "", ""));
+        if (state.equals("active")) {
+            button(g, x + 4, y + 198, 44, 18, Video.on ? GREEN : GRAY, "Камера", () -> {
+                if (Video.on) Video.stop();
+                else Video.start();
+            });
+            if (Video.on) button(g, x + 50, y + 198, 44, 18, BLUE, Video.front ? "Задн." : "Фронт", Video::flip);
+            button(g, x + 96, y + 198, 44, 18, RED, "Стоп", () -> send("hangup", "", ""));
+        } else {
+            button(g, x + 40, y + 198, 64, 18, RED, "Завершить", () -> send("hangup", "", ""));
+        }
     }
 
     private void drawPage(GuiGraphics g, CompoundTag s, int mouseX, int mouseY, float pt) {
@@ -262,6 +279,7 @@ public class PhoneScreen extends Screen {
                 icon(g, x + 100, GRAY, "⚙", "Настр.", "settings");
                 button(g, x + 12, y + 118, W - 24, 22, 0xFF8B5CF6, "♪ Звуки и пианино", () -> go("sounds"));
                 button(g, x + 12, y + 146, W - 24, 22, 0xFF0EA5A4, "Камера", () -> minecraft.setScreen(new CameraScreen()));
+                button(g, x + 12, y + 174, W - 24, 22, 0xFF2AABEE, "Telegram", () -> minecraft.setScreen(new TelegramScreen()));
             }
         }
         button(g, x + W / 2 - 24, y + H - 16, 48, 12, 0x60FFFFFF, "—", () -> go("home"));
@@ -330,7 +348,10 @@ public class PhoneScreen extends Screen {
     }
 
     @Override
-    public void removed() { Tunes.stop(); }
+    public void removed() {
+        Tunes.stop();
+        Video.stop();
+    }
 
     @Override
     public void onClose() {
