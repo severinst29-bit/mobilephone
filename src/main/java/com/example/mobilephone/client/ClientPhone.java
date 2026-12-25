@@ -31,7 +31,7 @@ public final class ClientPhone {
         if (tag.getBoolean("beep") && !now.equals("in") && !tag.getBoolean("quiet") && !tag.getBoolean("mute"))
             Tunes.notification(tag.getInt("note"));
         boolean ringing = now.equals("in") && !before.equals("in");
-        if (tag.getBoolean("open") || (ringing && mc.screen == null && !tag.getBoolean("quiet")))
+        if (tag.getBoolean("open") || (ringing && (mc.screen == null || mc.screen instanceof CameraScreen) && !tag.getBoolean("quiet")))
             mc.setScreen(new PhoneScreen());
     }
 

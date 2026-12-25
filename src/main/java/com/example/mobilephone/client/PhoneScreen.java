@@ -261,6 +261,7 @@ public class PhoneScreen extends Screen {
                 icon(g, x + 56, BLUE, "☺", "Контакты", "contacts");
                 icon(g, x + 100, GRAY, "⚙", "Настр.", "settings");
                 button(g, x + 12, y + 118, W - 24, 22, 0xFF8B5CF6, "♪ Звуки и пианино", () -> go("sounds"));
+                button(g, x + 12, y + 146, W - 24, 22, 0xFF0EA5A4, "Камера", () -> minecraft.setScreen(new CameraScreen()));
             }
         }
         button(g, x + W / 2 - 24, y + H - 16, 48, 12, 0x60FFFFFF, "—", () -> go("home"));
