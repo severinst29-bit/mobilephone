@@ -23,6 +23,7 @@ public class PhoneScreen extends Screen {
     private int x, y, mx, my, scroll;
     private long opened = System.currentTimeMillis(), closing;
     private boolean confirmDelete;
+    private final List<Integer> tune = new ArrayList<>();
 
     public PhoneScreen() { super(Component.literal("Phone")); }
 
@@ -53,6 +54,11 @@ public class PhoneScreen extends Screen {
         first.setValue("");
         second.setValue("");
         setFocused(null);
+        Tunes.stop();
+        if (next.equals("piano")) {
+            tune.clear();
+            for (int n : Tunes.parse(ClientPhone.state.getString("melody"))) tune.add(n);
+        }
     }
 
     private static void round(GuiGraphics g, int x, int y, int w, int h, int color) {
@@ -134,6 +140,8 @@ public class PhoneScreen extends Screen {
             return;
         }
         if (state.equals("active")) {
+            boolean voice = call.getBoolean("voice");
+            center(g, voice ? "Микрофон: говорите" : "Голос недоступен", x + W / 2, y + 20, voice ? GREEN : RED);
             ListTag chat = call.getList("chat", Tag.TAG_STRING);
             List<net.minecraft.util.FormattedCharSequence> lines = new ArrayList<>();
             for (int i = 0; i < chat.size(); i++)
@@ -210,11 +218,49 @@ public class PhoneScreen extends Screen {
                 Collections.sort(keys);
                 list(g, keys, 36, 8, n -> n, n -> send("unblock", n, ""));
             }
+            case "sounds" -> {
+                title(g, "Звонок");
+                for (int i = 0; i < Tunes.RINGS.length; i++) {
+                    int index = i;
+                    button(g, x + 12, y + 32 + i * 18, W - 24, 16, s.getInt("ring") == i ? GREEN : GRAY, Tunes.RINGS[i], () -> {
+                        send("ring", String.valueOf(index), "");
+                        Tunes.ring(index, s.getString("melody"));
+                    });
+                }
+                center(g, "Сообщения", x + W / 2, y + 112, 0xFFFFFFFF);
+                for (int i = 0; i < 3; i++) {
+                    int index = i;
+                    button(g, x + 12 + i * 42, y + 124, 36, 18, s.getInt("note") == i ? GREEN : GRAY, String.valueOf(i + 1), () -> {
+                        send("note", String.valueOf(index), "");
+                        Tunes.notification(index);
+                    });
+                }
+                button(g, x + 12, y + 156, W - 24, 22, BLUE, "Сделать на пианино", () -> go("piano"));
+            }
+            case "piano" -> {
+                title(g, "Пианино: " + tune.size() + "/32");
+                int[] white = {6, 8, 10, 11, 13, 15, 17, 18};
+                for (int i = 0; i < white.length; i++) key(g, x + 8 + i * 16, y + 34, 15, 70, 0xFFEEEEEE, white[i]);
+                int[] black = {7, 9, -1, 12, 14, 16};
+                for (int i = 0; i < black.length; i++)
+                    if (black[i] >= 0) key(g, x + 18 + i * 16, y + 34, 11, 42, 0xFF000000, black[i]);
+                button(g, x + 12, y + 112, W - 24, 18, GRAY, "Пауза", () -> add(-1));
+                button(g, x + 12, y + 134, W - 24, 18, GRAY, "Стереть ноту", () -> {
+                    if (!tune.isEmpty()) tune.remove(tune.size() - 1);
+                });
+                button(g, x + 12, y + 156, W - 24, 18, BLUE, "Слушать",
+                        () -> Tunes.play(tune.stream().mapToInt(Integer::intValue).toArray()));
+                button(g, x + 12, y + 178, W - 24, 18, GREEN, "Сохранить как звонок", () -> {
+                    if (!tune.isEmpty())
+                        send("melody", String.join(",", tune.stream().map(String::valueOf).toList()), "");
+                });
+            }
             default -> {
                 center(g, "Мой номер: " + s.getString("number"), x + W / 2, y + 36, 0xFFAAB0C0);
                 icon(g, x + 12, GREEN, "☎", "Звонки", "calls");
                 icon(g, x + 56, BLUE, "☺", "Контакты", "contacts");
                 icon(g, x + 100, GRAY, "⚙", "Настр.", "settings");
+                button(g, x + 12, y + 118, W - 24, 22, 0xFF8B5CF6, "♪ Звуки и пианино", () -> go("sounds"));
             }
         }
         button(g, x + W / 2 - 24, y + H - 16, 48, 12, 0x60FFFFFF, "—", () -> go("home"));
@@ -223,6 +269,17 @@ public class PhoneScreen extends Screen {
     private void icon(GuiGraphics g, int ix, int color, String glyph, String label, String target) {
         button(g, ix, y + 60, 32, 32, color, glyph, () -> go(target));
         center(g, label, ix + 16, y + 96, 0xFFFFFFFF);
+    }
+
+    private void key(GuiGraphics g, int kx, int ky, int w, int h, int color, int note) {
+        button(g, kx, ky, w, h, color, "", () -> {
+            Tunes.note(note);
+            add(note);
+        });
+    }
+
+    private void add(int note) {
+        if (tune.size() < 32) tune.add(note);
     }
 
     private void title(GuiGraphics g, String text) {
@@ -241,7 +298,9 @@ public class PhoneScreen extends Screen {
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int btn) {
         if (btn == 0 && closing == 0) {
-            for (Hit h : List.copyOf(hits)) {
+            List<Hit> top = new ArrayList<>(hits);
+            Collections.reverse(top);
+            for (Hit h : top) {
                 if (mouseX >= h.x && mouseX < h.x + h.w && mouseY >= h.y && mouseY < h.y + h.h) {
                     setFocused(null);
                     h.run.run();
@@ -268,6 +327,9 @@ public class PhoneScreen extends Screen {
         }
         return super.keyPressed(key, scan, mods);
     }
+
+    @Override
+    public void removed() { Tunes.stop(); }
 
     @Override
     public void onClose() {

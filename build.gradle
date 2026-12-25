@@ -2,7 +2,7 @@ plugins {
     id 'java'
     id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
 }
-version = '1.0.0+1.21.1'
+version = '1.1.0+1.21.1'
 group = 'com.example.mobilephone'
 base { archivesName = 'mobilephone' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
@@ -15,7 +15,11 @@ minecraft {
         server { workingDirectory project.file('run-server'); args '--nogui' }
     }
 }
+repositories {
+    maven { url = 'https://maven.maxhenkel.de/repository/public' }
+}
 dependencies {
+    compileOnly 'de.maxhenkel.voicechat:voicechat-api:2.5.0'
     minecraft 'net.minecraftforge:forge:1.21.1-52.1.0'
     implementation('net.sf.jopt-simple:jopt-simple:5.0.4') { version { strictly '5.0.4' } }
 }

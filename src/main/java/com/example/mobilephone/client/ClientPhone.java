@@ -2,10 +2,8 @@ package com.example.mobilephone.client;
 
 import com.example.mobilephone.MobilePhone;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
-import net.minecraft.sounds.SoundEvents;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -16,7 +14,7 @@ public final class ClientPhone {
     static CompoundTag state = new CompoundTag();
     static String toast = "";
     static long toastUntil;
-    private static int ticks;
+    private static boolean ringingNow;
 
     public static void receive(CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
@@ -30,6 +28,8 @@ public final class ClientPhone {
             if (!(mc.screen instanceof PhoneScreen) && mc.player != null && !tag.getBoolean("quiet"))
                 mc.player.displayClientMessage(Component.literal("📱 " + text), true);
         }
+        if (tag.getBoolean("beep") && !now.equals("in") && !tag.getBoolean("quiet") && !tag.getBoolean("mute"))
+            Tunes.notification(tag.getInt("note"));
         boolean ringing = now.equals("in") && !before.equals("in");
         if (tag.getBoolean("open") || (ringing && mc.screen == null && !tag.getBoolean("quiet")))
             mc.setScreen(new PhoneScreen());
@@ -38,9 +38,11 @@ public final class ClientPhone {
     @SubscribeEvent
     public static void tick(TickEvent.ClientTickEvent.Post e) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null) { state = new CompoundTag(); return; }
-        if (++ticks % 20 == 0 && !state.getBoolean("mute")
-                && state.getCompound("call").getString("state").equals("in"))
-            mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_CHIME, 1.2F));
+        if (mc.level == null) { state = new CompoundTag(); Tunes.stop(); return; }
+        boolean ring = !state.getBoolean("mute") && state.getCompound("call").getString("state").equals("in");
+        if (ring && (!ringingNow || Tunes.idle())) Tunes.ring(state.getInt("ring"), state.getString("melody"));
+        if (!ring && ringingNow) Tunes.stop();
+        ringingNow = ring;
+        Tunes.tick();
     }
 }

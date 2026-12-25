@@ -3,7 +3,7 @@ loaderVersion="[52,)"
 license="MIT"
 [[mods]]
 modId="mobilephone"
-version="1.0.0"
+version="1.1.0"
 displayName="Mobile Phone"
 description="Smartphones, numbers, contacts and calls."
 [[dependencies.mobilephone]]

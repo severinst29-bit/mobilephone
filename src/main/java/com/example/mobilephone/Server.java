@@ -15,7 +15,7 @@ public final class Server {
 
     private static final class Call {
         final UUID from, to;
-        boolean active;
+        boolean active, voice;
         int ticks;
         final ListTag chat = new ListTag();
         Call(UUID from, UUID to) { this.from = from; this.to = to; }
@@ -83,11 +83,21 @@ public final class Server {
             case "clear_history" -> { me.remove("history"); toast = "История очищена"; }
             case "sound" -> me.putBoolean("mute", !me.getBoolean("mute"));
             case "notify" -> me.putBoolean("quiet", !me.getBoolean("quiet"));
+            case "ring" -> { if (a.matches("[0-3]")) me.putInt("ring", Integer.parseInt(a)); }
+            case "note" -> { if (a.matches("[0-2]")) me.putInt("note", Integer.parseInt(a)); }
+            case "melody" -> {
+                if (a.matches("(-1|[0-9]{1,2})(,(-1|[0-9]{1,2})){0,31}")) {
+                    me.putString("melody", a);
+                    me.putInt("ring", 3);
+                    toast = "Мелодия сохранена";
+                }
+            }
             case "call" -> toast = call(p, data, a);
             case "accept" -> {
                 Call c = CALLS.get(p.getUUID());
                 if (c != null && !c.active && c.to.equals(p.getUUID())) {
                     c.active = true;
+                    c.voice = Voice.HOOK[0] != null && Voice.HOOK[0].join(c.from, c.to);
                     log(data, c.from, c.to, "Исходящий");
                     log(data, c.to, c.from, "Входящий");
                     notify(p.server, c.from, "Вызов принят");
@@ -138,6 +148,7 @@ public final class Server {
         if (c == null) return;
         CALLS.remove(c.from);
         CALLS.remove(c.to);
+        if (c.voice) Voice.HOOK[0].leave(c.from, c.to);
         PhoneData data = PhoneData.get(server);
         String text = "Вызов завершён";
         if (!c.active) {
@@ -173,14 +184,17 @@ public final class Server {
 
     private static void notify(MinecraftServer server, UUID id, String toast) {
         ServerPlayer p = server.getPlayerList().getPlayer(id);
-        if (p != null) sync(p, toast, false);
+        if (p != null) sync(p, toast, false, true);
     }
 
-    static void sync(ServerPlayer p, String toast, boolean open) {
+    static void sync(ServerPlayer p, String toast, boolean open) { sync(p, toast, open, false); }
+
+    private static void sync(ServerPlayer p, String toast, boolean open, boolean beep) {
         PhoneData data = PhoneData.get(p.server);
         CompoundTag tag = data.player(p.getUUID()).copy();
         tag.putString("toast", toast);
         tag.putBoolean("open", open);
+        tag.putBoolean("beep", beep);
         Call c = CALLS.get(p.getUUID());
         if (c != null) {
             CompoundTag other = data.player(c.other(p.getUUID())), call = new CompoundTag();
@@ -188,6 +202,7 @@ public final class Server {
             call.putString("name", other.getString("name"));
             call.putString("number", other.getString("number"));
             call.put("chat", c.chat.copy());
+            call.putBoolean("voice", c.voice);
             tag.put("call", call);
         }
         Net.CHANNEL.send(new Net.Sync(tag), PacketDistributor.PLAYER.with(p));
