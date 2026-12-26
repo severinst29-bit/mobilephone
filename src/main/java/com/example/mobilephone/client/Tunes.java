@@ -13,6 +13,7 @@ final class Tunes {
             {6, 10, 13, 18, 13, 18, 22, 18, -1}};
     private static final int[][] NOTES = {{18, 24}, {13, -1, 13}, {24, 20, 17}};
     private static int[] playing;
+    static int instrument;
     private static int pos, ticks;
 
     static int[] parse(String text) {
@@ -35,8 +36,14 @@ final class Tunes {
     static void notification(int index) { play(NOTES[index]); }
 
     static void note(int n) {
+        var sound = switch (instrument) {
+            case 1 -> SoundEvents.NOTE_BLOCK_BASS.value();
+            case 2 -> SoundEvents.NOTE_BLOCK_FLUTE.value();
+            case 3 -> SoundEvents.NOTE_BLOCK_BELL.value();
+            default -> SoundEvents.NOTE_BLOCK_HARP.value();
+        };
         Minecraft.getInstance().getSoundManager().play(SimpleSoundInstance.forUI(
-                SoundEvents.NOTE_BLOCK_HARP.value(), (float) Math.pow(2, (n - 12) / 12.0)));
+                sound, (float) Math.pow(2, (n - 12) / 12.0)));
     }
 
     static void tick() {

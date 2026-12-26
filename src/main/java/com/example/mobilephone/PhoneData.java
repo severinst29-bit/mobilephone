@@ -12,6 +12,7 @@ public class PhoneData extends SavedData {
     private final CompoundTag players;
 
     CompoundTag chats = new CompoundTag();
+    CompoundTag tok = new CompoundTag();
 
     private PhoneData(CompoundTag players) { this.players = players; }
 
@@ -23,6 +24,7 @@ public class PhoneData extends SavedData {
                 (tag, registries) -> {
                     PhoneData data = new PhoneData(tag.getCompound("players"));
                     data.chats = tag.getCompound("chats");
+                    data.tok = tag.getCompound("tok");
                     return data;
                 },
                 DataFixTypes.SAVED_DATA_FORCED_CHUNKS), "mobilephone");
@@ -49,6 +51,7 @@ public class PhoneData extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.put("players", players.copy());
         tag.put("chats", chats.copy());
+        tag.put("tok", tok.copy());
         return tag;
     }
 }

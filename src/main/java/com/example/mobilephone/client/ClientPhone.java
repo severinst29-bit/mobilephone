@@ -20,6 +20,10 @@ public final class ClientPhone {
 
     public static void receive(CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
+        if (tag.contains("tt")) {
+            if (mc.screen instanceof TikTokScreen screen) screen.update(tag.getCompound("tt"));
+            return;
+        }
         if (tag.contains("tg")) {
             if (!tag.getCompound("tg").getString("open").equals(TelegramScreen.state.getString("open"))) Video.forget();
             TelegramScreen.state = tag.getCompound("tg");

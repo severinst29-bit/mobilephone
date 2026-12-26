@@ -280,6 +280,8 @@ public class PhoneScreen extends Screen {
                 button(g, x + 12, y + 118, W - 24, 22, 0xFF8B5CF6, "♪ Звуки и пианино", () -> go("sounds"));
                 button(g, x + 12, y + 146, W - 24, 22, 0xFF0EA5A4, "Камера", () -> minecraft.setScreen(new CameraScreen()));
                 button(g, x + 12, y + 174, W - 24, 22, 0xFF2AABEE, "Telegram", () -> minecraft.setScreen(new TelegramScreen()));
+                button(g, x + 12, y + 199, 58, 15, 0xFFDB2777, "Музыка", () -> minecraft.setScreen(new MusicScreen()));
+                button(g, x + 74, y + 199, 58, 15, 0xFF111111, "TikTok", () -> minecraft.setScreen(new TikTokScreen()));
             }
         }
         button(g, x + W / 2 - 24, y + H - 16, 48, 12, 0x60FFFFFF, "—", () -> go("home"));

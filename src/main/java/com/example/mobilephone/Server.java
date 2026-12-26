@@ -24,12 +24,13 @@ public final class Server {
 
     private static final Map<UUID, Call> CALLS = new HashMap<>();
 
-    static void reset() { Telegram.reset(); CALLS.clear(); LAST_FRAME.clear(); }
+    static void reset() { Telegram.reset(); TikTok.reset(); CALLS.clear(); LAST_FRAME.clear(); }
 
     private static final Map<UUID, Long> LAST_FRAME = new HashMap<>();
 
     /** Кадр получает только собеседник в принятом вызове, не чаще ~6 раз в секунду. */
     static void video(ServerPlayer p, byte[] data) {
+        if (data.length == Net.FRAME && TikTok.frame(p.getUUID(), data)) return;
         if (data.length == Net.FRAME && (Telegram.frame(p, data) || Telegram.frame(p.getUUID(), data))) return;
         Call c = CALLS.get(p.getUUID());
         if (c == null || !c.active || data.length != Net.FRAME) return;
@@ -42,6 +43,7 @@ public final class Server {
 
     static void handle(ServerPlayer p, Net.Action m) {
         if (!PhoneItem.has(p)) return;
+        if (m.type().startsWith("tt_")) { TikTok.handle(p, m); return; }
         if (m.type().startsWith("tg_")) { Telegram.handle(p, m); return; }
         PhoneData data = PhoneData.get(p.server);
         CompoundTag me = data.player(p.getUUID());
@@ -192,11 +194,12 @@ public final class Server {
 
     static void tick(MinecraftServer server) {
         Telegram.tick(server);
+        TikTok.tick(server);
         for (Call c : new HashSet<>(CALLS.values()))
             if (!c.active && ++c.ticks >= TIMEOUT) end(server, c.from, "timeout");
     }
 
-    static void disconnect(ServerPlayer p) { Telegram.cancel(p.getUUID()); end(p.server, p.getUUID(), "hangup"); }
+    static void disconnect(ServerPlayer p) { Telegram.cancel(p.getUUID()); TikTok.cancel(p.getUUID()); end(p.server, p.getUUID(), "hangup"); }
 
     private static void notify(MinecraftServer server, UUID id, String toast) {
         ServerPlayer p = server.getPlayerList().getPlayer(id);
