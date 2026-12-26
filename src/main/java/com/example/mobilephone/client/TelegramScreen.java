@@ -75,6 +75,7 @@ public class TelegramScreen extends Screen {
         mx = mouseX;
         my = mouseY;
         hits.clear();
+        Video.capture();
         first.visible = second.visible = false;
         String step = state.getString("step");
         String now = step + state.getString("open") + profile;
@@ -168,14 +169,50 @@ public class TelegramScreen extends Screen {
         }
         ListTag messages = state.getList("messages", Tag.TAG_COMPOUND);
         List<FormattedCharSequence> lines = new ArrayList<>();
+        List<String> media = new ArrayList<>();
         for (int i = 0; i < messages.size(); i++) {
             CompoundTag m = messages.getCompound(i);
-            lines.addAll(font.split(Component.literal(m.getString("from") + ": " + m.getString("text")), W - 16));
+            for (FormattedCharSequence line : font.split(Component.literal(m.getString("from") + ": " + m.getString("text")), W - 16)) {
+                lines.add(line);
+                media.add(m.getString("media"));
+            }
         }
         int cy = y + 40;
-        for (int i = Math.max(0, lines.size() - 15); i < lines.size(); i++, cy += 10)
-            g.drawString(font, lines.get(i), x + 8, cy, 0xFFFFFFFF, false);
-        if (state.getBoolean("canWrite")) field(g, first, y + 198, "Сообщение, Enter", pt);
+        for (int i = Math.max(0, lines.size() - 13); i < lines.size(); i++, cy += 10) {
+            String id = media.get(i);
+            g.drawString(font, lines.get(i), x + 8, cy, id.isEmpty() ? 0xFFFFFFFF : BLUE, false);
+            if (!id.isEmpty()) hits.add(new Hit(x + 8, cy, W - 16, 10, () -> send("tg_play", id, "")));
+        }
+
+        String recording = state.getString("recording");
+        if (recording.equals("c")) {
+            Video.start();
+            text(g, "Идёт запись кружка (до 8 с)", y + 168, 0xFFE5484D);
+        } else {
+            Video.stop();
+            if (recording.equals("v")) text(g, "Говорите... (до 30 с)", y + 168, 0xFFE5484D);
+            else if (Video.remote() != null) circle(g, x + W / 2 - 48, y + 60);
+        }
+        if (!state.getBoolean("canWrite")) return;
+        if (recording.isEmpty()) {
+            button(g, x + 8, y + 179, 80, 15, ROW, "Голосовое", () -> send("tg_rec", "v", ""));
+            button(g, x + 92, y + 179, 80, 15, ROW, "Кружок", () -> send("tg_rec", "c", ""));
+        } else {
+            button(g, x + 8, y + 179, 80, 15, BLUE, "Отправить", () -> send("tg_stop", "", ""));
+            button(g, x + 92, y + 179, 80, 15, ROW, "Отмена", () -> send("tg_cancel", "", ""));
+        }
+        field(g, first, y + 198, "Сообщение, Enter", pt);
+    }
+
+    /** Квадратная середина кадра, углы закрашены, получается круг. */
+    private void circle(GuiGraphics g, int cx, int cy) {
+        g.blit(Video.remote(), cx, cy, 96, 96, 12, 0, 72, 72, Net.VIDEO_W, Net.VIDEO_H);
+        for (int row = 0; row < 96; row++) {
+            double d = row + 0.5 - 48;
+            int cut = 48 - (int) Math.sqrt(48 * 48 - d * d);
+            g.fill(cx, cy + row, cx + cut, cy + row + 1, DARK);
+            g.fill(cx + 96 - cut, cy + row, cx + 96, cy + row + 1, DARK);
+        }
     }
 
     @Override
@@ -206,7 +243,7 @@ public class TelegramScreen extends Screen {
     }
 
     @Override
-    public void removed() { if (minecraft.getConnection() != null) send("tg_sync", "", ""); }
+    public void removed() { Video.stop(); Video.forget(); if (minecraft.getConnection() != null) send("tg_sync", "", ""); }
 
     @Override
     public boolean isPauseScreen() { return false; }

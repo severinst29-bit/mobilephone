@@ -4,10 +4,13 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.PacketDistributor;
 import java.security.SecureRandom;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Внутриигровой мессенджер. Все проверки на сервере. */
 final class Telegram {
@@ -22,7 +25,50 @@ final class Telegram {
     private static final Map<UUID, Pending> PENDING = new HashMap<>();
     private static final Map<UUID, String> OPEN = new HashMap<>();
 
-    static void reset() { PENDING.clear(); OPEN.clear(); }
+    /** Голосовые и кружки живут в памяти до перезапуска сервера. */
+    private static final class Media {
+        String chat;
+        final boolean circle;
+        final long started = System.currentTimeMillis();
+        final List<byte[]> audio = new CopyOnWriteArrayList<>(), frames = new ArrayList<>();
+        Media(boolean circle) { this.circle = circle; }
+    }
+
+    private static final Map<UUID, Media> RECORDING = new ConcurrentHashMap<>();
+    private static final Map<String, Media> MEDIA = new LinkedHashMap<>();
+    private static final Map<UUID, Iterator<byte[]>> PLAYING = new HashMap<>();
+    private static int ticks;
+
+    static void reset() {
+        PENDING.clear(); OPEN.clear(); RECORDING.clear(); MEDIA.clear(); PLAYING.clear();
+    }
+
+    static void cancel(UUID id) { RECORDING.remove(id); PLAYING.remove(id); }
+
+    /** Вызывается из потока голосового чата. */
+    static boolean mic(UUID id, byte[] opus) {
+        Media r = RECORDING.get(id);
+        if (r == null) return false;
+        if (r.audio.size() < 1500) r.audio.add(opus.clone());
+        return true;
+    }
+
+    static boolean frame(UUID id, byte[] data) {
+        Media r = RECORDING.get(id);
+        if (r == null || !r.circle) return false;
+        if (r.frames.size() < 40) r.frames.add(data);
+        return true;
+    }
+
+    static void tick(MinecraftServer server) {
+        if (++ticks % 4 != 0) return;
+        PLAYING.entrySet().removeIf(entry -> {
+            ServerPlayer p = server.getPlayerList().getPlayer(entry.getKey());
+            if (p == null || !entry.getValue().hasNext()) return true;
+            Net.CHANNEL.send(new Net.VideoDown(entry.getValue().next()), PacketDistributor.PLAYER.with(p));
+            return false;
+        });
+    }
 
     static void handle(ServerPlayer p, Net.Action m) {
         PhoneData data = PhoneData.get(p.server);
@@ -33,7 +79,7 @@ final class Telegram {
         long now = System.currentTimeMillis();
         Pending pending = PENDING.get(id);
 
-        if (m.type().equals("tg_sync")) OPEN.remove(id);
+        if (m.type().equals("tg_sync")) { OPEN.remove(id); cancel(id); }
         else if (!registered) {
             switch (m.type()) {
                 case "tg_number" -> {
@@ -119,24 +165,38 @@ final class Telegram {
                     }
                 }
                 case "tg_send" -> {
-                    if (chat == null || a.isEmpty()) break;
-                    if (chat.getString("type").equals("c") && !chat.getString("owner").equals(id.toString())) {
-                        note = "В канал пишет только автор";
+                    if (chat != null && !a.isEmpty()) note = post(p, data, open, a, "");
+                }
+                case "tg_rec" -> {
+                    if (chat == null) break;
+                    boolean circle = a.equals("c");
+                    if (!circle && Voice.HOOK[0] == null) { note = "Нужен Simple Voice Chat"; break; }
+                    Media r = new Media(circle);
+                    r.chat = open;
+                    RECORDING.put(id, r);
+                }
+                case "tg_cancel" -> RECORDING.remove(id);
+                case "tg_stop" -> {
+                    Media r = RECORDING.remove(id);
+                    if (r == null || !member(data, r.chat, id)) break;
+                    if (r.circle ? r.frames.isEmpty() : r.audio.isEmpty()) {
+                        note = "Ничего не записалось";
                         break;
                     }
-                    ListTag messages = chat.getList("messages", Tag.TAG_COMPOUND);
-                    CompoundTag msg = new CompoundTag();
-                    msg.putString("from", me.getString("tgName"));
-                    msg.putString("text", a);
-                    msg.putLong("time", now);
-                    messages.add(msg);
-                    while (messages.size() > 100) messages.remove(0);
-                    chat.put("messages", messages);
-                    chat.putLong("updated", now);
-                    for (String key : chat.getCompound("members").getAllKeys()) {
-                        UUID other = UUID.fromString(key);
-                        if (!other.equals(id))
-                            push(p, data, other, open.equals(OPEN.get(other)) ? "" : me.getString("tgName") + ": " + a);
+                    String key = UUID.randomUUID().toString();
+                    MEDIA.put(key, r);
+                    if (MEDIA.size() > 40) MEDIA.remove(MEDIA.keySet().iterator().next());
+                    long seconds = Math.max(1, (now - r.started) / 1000);
+                    seconds = Math.min(seconds, r.circle ? 8 : 30);
+                    note = post(p, data, r.chat, (r.circle ? "(o) Кружок " : "> Голосовое ") + seconds + " с", key);
+                }
+                case "tg_play" -> {
+                    Media r = MEDIA.get(a);
+                    if (r == null) note = "Запись удалена после перезапуска";
+                    else if (member(data, r.chat, id)) {
+                        if (r.circle) PLAYING.put(id, r.frames.iterator());
+                        if (Voice.HOOK[0] != null) Voice.HOOK[0].play(p, r.audio);
+                        else if (!r.circle) note = "Нужен Simple Voice Chat";
                     }
                 }
                 default -> {}
@@ -144,6 +204,29 @@ final class Telegram {
         }
         data.setDirty();
         send(p, data, note, "");
+    }
+
+    private static String post(ServerPlayer p, PhoneData data, String key, String text, String media) {
+        UUID id = p.getUUID();
+        CompoundTag chat = data.chats.getCompound(key);
+        if (chat.getString("type").equals("c") && !chat.getString("owner").equals(id.toString()))
+            return "В канал пишет только автор";
+        String name = data.player(id).getString("tgName");
+        ListTag messages = chat.getList("messages", Tag.TAG_COMPOUND);
+        CompoundTag msg = new CompoundTag();
+        msg.putString("from", name);
+        msg.putString("text", text);
+        msg.putString("media", media);
+        msg.putLong("time", System.currentTimeMillis());
+        messages.add(msg);
+        while (messages.size() > 100) messages.remove(0);
+        chat.put("messages", messages);
+        chat.putLong("updated", System.currentTimeMillis());
+        for (String member : chat.getCompound("members").getAllKeys()) {
+            UUID other = UUID.fromString(member);
+            if (!other.equals(id)) push(p, data, other, key.equals(OPEN.get(other)) ? "" : name + ": " + text);
+        }
+        return "";
     }
 
     private static CompoundTag create(String type, String title, UUID owner) {
@@ -187,6 +270,8 @@ final class Telegram {
         String step = !me.getString("tgUser").isEmpty() ? "main"
                 : pending == null ? "number" : pending.confirmed ? "profile" : "code";
         tg.putString("step", step);
+        Media recording = RECORDING.get(id);
+        tg.putString("recording", recording == null ? "" : recording.circle ? "c" : "v");
         if (pending != null) tg.putString("pendingNumber", pending.number);
         tg.putString("note", note);
         tg.putString("alert", alert);

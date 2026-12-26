@@ -7,4 +7,5 @@ public interface Voice {
     Voice[] HOOK = new Voice[1];
     boolean join(UUID a, UUID b);
     void leave(UUID a, UUID b);
+    void play(net.minecraft.server.level.ServerPlayer player, java.util.List<byte[]> opus);
 }

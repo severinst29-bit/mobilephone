@@ -21,6 +21,7 @@ public final class ClientPhone {
     public static void receive(CompoundTag tag) {
         Minecraft mc = Minecraft.getInstance();
         if (tag.contains("tg")) {
+            if (!tag.getCompound("tg").getString("open").equals(TelegramScreen.state.getString("open"))) Video.forget();
             TelegramScreen.state = tag.getCompound("tg");
             String alert = TelegramScreen.state.getString("alert");
             if (!alert.isEmpty() && mc.player != null && !state.getBoolean("quiet")) {
