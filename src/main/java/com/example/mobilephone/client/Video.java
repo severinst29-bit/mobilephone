@@ -15,8 +15,9 @@ final class Video {
     private static CameraType before;
     private static boolean hidGui;
     private static long sent, received;
-    private static DynamicTexture texture;
-    private static ResourceLocation location;
+    private static final DynamicTexture[] textures = new DynamicTexture[2]; // 0 собеседник, 1 своя
+    private static final ResourceLocation[] locations = new ResourceLocation[2];
+    private static long captured;
 
     static void start() {
         Minecraft mc = Minecraft.getInstance();
@@ -61,16 +62,24 @@ final class Video {
                     data[i++] = (byte) c;
                 }
         }
+        load(1, data);
+        captured = now;
         Net.CHANNEL.send(new Net.VideoUp(data), PacketDistributor.SERVER.noArg());
     }
 
     static void receive(byte[] data) {
         if (data.length != Net.FRAME) return;
-        if (texture == null) {
-            texture = new DynamicTexture(Net.VIDEO_W, Net.VIDEO_H, false);
-            location = Minecraft.getInstance().getTextureManager().register("mobilephone_video", texture);
+        load(0, data);
+        received = System.currentTimeMillis();
+    }
+
+    private static void load(int slot, byte[] data) {
+        if (textures[slot] == null) {
+            textures[slot] = new DynamicTexture(Net.VIDEO_W, Net.VIDEO_H, false);
+            locations[slot] = Minecraft.getInstance().getTextureManager()
+                    .register("mobilephone_video" + slot, textures[slot]);
         }
-        NativeImage image = texture.getPixels();
+        NativeImage image = textures[slot].getPixels();
         if (image == null) return;
         for (int y = 0, i = 0; y < Net.VIDEO_H; y++)
             for (int x = 0; x < Net.VIDEO_W; x++, i += 2) {
@@ -78,13 +87,16 @@ final class Video {
                 int r = (c >> 11) << 3, g = ((c >> 5) & 63) << 2, b = (c & 31) << 3;
                 image.setPixelRGBA(x, y, 0xFF000000 | (b << 16) | (g << 8) | r);
             }
-        texture.upload();
-        received = System.currentTimeMillis();
+        textures[slot].upload();
     }
 
     /** Кадр собеседника или null, если его камера выключена. */
     static ResourceLocation remote() {
-        return System.currentTimeMillis() - received < 1500 ? location : null;
+        return System.currentTimeMillis() - received < 1500 ? locations[0] : null;
+    }
+
+    static ResourceLocation preview() {
+        return on && System.currentTimeMillis() - captured < 1500 ? locations[1] : null;
     }
 
     static void forget() { received = 0; }

@@ -10,6 +10,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraftforge.network.PacketDistributor;
+import java.text.SimpleDateFormat;
 import java.util.*;
 
 public class TelegramScreen extends Screen {
@@ -20,7 +21,11 @@ public class TelegramScreen extends Screen {
     private final List<Hit> hits = new ArrayList<>();
     private final long opened = System.currentTimeMillis();
     private EditBox first, second;
-    private boolean profile;
+    private boolean profile, menu, pollPage;
+    private final EditBox[] poll = new EditBox[6];
+    private String lastRecording = "", playing = "";
+    private long recordStart, playStart;
+    private int playSeconds;
     private String view = "";
     private int x, y, mx, my, scroll;
 
@@ -35,6 +40,10 @@ public class TelegramScreen extends Screen {
         y = (height - H) / 2;
         first = box(first);
         second = box(second);
+        for (int i = 0; i < 6; i++) {
+            poll[i] = box(poll[i]);
+            poll[i].setMaxLength(i == 0 ? 60 : 22);
+        }
         if (state.isEmpty()) send("tg_sync", "", "");
     }
 
@@ -77,14 +86,17 @@ public class TelegramScreen extends Screen {
         hits.clear();
         Video.capture();
         first.visible = second.visible = false;
+        for (EditBox box : poll) box.visible = false;
         String step = state.getString("step");
-        String now = step + state.getString("open") + profile;
+        if (!view.startsWith(step + state.getString("open") + "|")) menu = pollPage = false;
+        String now = step + state.getString("open") + "|" + profile + menu + pollPage;
         if (!now.equals(view)) {
             view = now;
             first.setValue("");
             second.setValue("");
             setFocused(null);
             scroll = 0;
+            for (EditBox box : poll) box.setValue("");
         }
         float t = Math.min(1F, (System.currentTimeMillis() - opened) / 200F);
         g.fill(0, 0, width, height, 0x80000000);
@@ -156,57 +168,134 @@ public class TelegramScreen extends Screen {
         button(g, x + 8, y + 122, W - 16, 17, ROW, "Назад", () -> profile = false);
     }
 
+    private record Row(FormattedCharSequence text, int color, Runnable click) {}
+
+    private static String clock(long seconds) {
+        return String.format("%d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private void add(List<Row> rows, String s, int color, Runnable click) {
+        for (FormattedCharSequence line : font.split(Component.literal(s), W - 16))
+            rows.add(new Row(line, color, click));
+    }
+
     private void chat(GuiGraphics g, float pt) {
         boolean group = !state.getString("type").equals("p");
+        boolean canWrite = state.getBoolean("canWrite");
+        String recording = state.getString("recording");
+        if (!recording.equals(lastRecording)) {
+            lastRecording = recording;
+            recordStart = System.currentTimeMillis();
+        }
         button(g, x + 4, y + 22, 18, 14, ROW, "<", () -> send("tg_open", "", ""));
-        g.drawString(font, font.plainSubstrByWidth(state.getString("title"), W - 60), x + 28, y + 25, 0xFFFFFFFF, false);
-        if (group) button(g, x + W - 24, y + 22, 20, 14, ROW, "...", () -> scroll = scroll < 0 ? 0 : -1);
-        if (scroll < 0) {
+        g.drawString(font, font.plainSubstrByWidth(state.getString("title"), W - 110), x + 28, y + 25, 0xFFFFFFFF, false);
+        if (group && canWrite && recording.isEmpty())
+            button(g, x + W - 70, y + 22, 42, 14, ROW, "Опрос", () -> { pollPage = !pollPage; menu = false; });
+        if (group) button(g, x + W - 24, y + 22, 20, 14, ROW, "...", () -> { menu = !menu; pollPage = false; });
+        if (menu) {
             field(g, second, y + 50, "@username участника", pt);
             button(g, x + 8, y + 72, W - 16, 17, BLUE, "Добавить", () -> send("tg_add", second.getValue(), ""));
             button(g, x + 8, y + 94, W - 16, 17, 0xFFE5484D, "Покинуть", () -> send("tg_leave", "", ""));
             return;
         }
-        ListTag messages = state.getList("messages", Tag.TAG_COMPOUND);
-        List<FormattedCharSequence> lines = new ArrayList<>();
-        List<String> media = new ArrayList<>();
-        for (int i = 0; i < messages.size(); i++) {
-            CompoundTag m = messages.getCompound(i);
-            for (FormattedCharSequence line : font.split(Component.literal(m.getString("from") + ": " + m.getString("text")), W - 16)) {
-                lines.add(line);
-                media.add(m.getString("media"));
-            }
-        }
-        int cy = y + 40;
-        for (int i = Math.max(0, lines.size() - 13); i < lines.size(); i++, cy += 10) {
-            String id = media.get(i);
-            g.drawString(font, lines.get(i), x + 8, cy, id.isEmpty() ? 0xFFFFFFFF : BLUE, false);
-            if (!id.isEmpty()) hits.add(new Hit(x + 8, cy, W - 16, 10, () -> send("tg_play", id, "")));
+        if (pollPage) {
+            for (int i = 0; i < 6; i++) field(g, poll[i], y + 42 + i * 22, i == 0 ? "Вопрос" : "Ответ " + i, pt);
+            button(g, x + 8, y + 180, W - 16, 17, BLUE, "Создать опрос", () -> {
+                List<String> options = new ArrayList<>();
+                for (int i = 1; i < 6; i++)
+                    if (!poll[i].getValue().isBlank()) options.add(poll[i].getValue().replace('|', '/'));
+                if (!poll[0].getValue().isBlank() && options.size() >= 2) {
+                    send("tg_poll", poll[0].getValue(), String.join("|", options));
+                    pollPage = false;
+                }
+            });
+            text(g, "Минимум 2 ответа, максимум 5", y + 202, 0xFFAAB0C0);
+            return;
         }
 
-        String recording = state.getString("recording");
+        ListTag messages = state.getList("messages", Tag.TAG_COMPOUND);
+        List<Row> rows = new ArrayList<>();
+        SimpleDateFormat time = new SimpleDateFormat("HH:mm");
+        for (int i = 0; i < messages.size(); i++) {
+            CompoundTag m = messages.getCompound(i);
+            add(rows, m.getString("from") + "  " + time.format(new Date(m.getLong("time"))), 0xFF7F91A4, null);
+            String media = m.getString("media");
+            if (!media.isEmpty()) {
+                int length = m.getInt("seconds");
+                long passed = (System.currentTimeMillis() - playStart) / 1000;
+                boolean now = media.equals(playing) && passed <= length;
+                add(rows, m.getString("text") + "  " + (now ? clock(Math.min(passed, length)) + " / " : "") + clock(length), BLUE, () -> {
+                    playing = media;
+                    playSeconds = length;
+                    playStart = System.currentTimeMillis();
+                    Video.forget();
+                    send("tg_play", media, "");
+                });
+            } else {
+                add(rows, m.getString("text"), 0xFFFFFFFF, null);
+            }
+            if (m.contains("poll")) {
+                CompoundTag p = m.getCompound("poll");
+                ListTag options = p.getList("options", Tag.TAG_STRING);
+                int[] counts = p.getIntArray("counts");
+                int total = 0;
+                for (int count : counts) total += count;
+                String mid = m.getString("mid");
+                for (int o = 0; o < options.size() && o < counts.length; o++) {
+                    String choice = String.valueOf(o);
+                    String label = (p.getInt("mine") == o ? "[x] " : "[ ] ") + options.getString(o)
+                            + " - " + counts[o] + " (" + (total == 0 ? 0 : counts[o] * 100 / total) + "%)";
+                    add(rows, label, 0xFF9BE29B, () -> send("tg_vote", mid, choice));
+                }
+            }
+        }
+        scroll = Math.min(scroll, Math.max(0, rows.size() - 13));
+        int end = rows.size() - scroll, cy = y + 40;
+        for (int i = Math.max(0, end - 13); i < end; i++, cy += 10) {
+            Row row = rows.get(i);
+            g.drawString(font, row.text(), x + 8, cy, row.color(), false);
+            if (row.click() != null) hits.add(new Hit(x + 8, cy, W - 16, 10, row.click()));
+        }
+
+        long passed = (System.currentTimeMillis() - recordStart) / 1000;
         if (recording.equals("c")) {
             Video.start();
-            text(g, "Идёт запись кружка (до 8 с)", y + 168, 0xFFE5484D);
+            g.fill(x + 4, y + 38, x + W - 4, y + 177, DARK);
+            hits.removeIf(h -> h.y >= y + 38);
+            if (Video.preview() != null) circle(g, Video.preview(), x + W / 2 - 48, y + 40);
+            text(g, clock(Math.min(passed, 10)) + " / 0:10   осталось " + Math.max(0, 10 - passed) + " с", y + 140, 0xFFE5484D);
+            g.fill(x + 8, y + 151, x + 8 + (int) ((W - 16) * Math.min(1F, (System.currentTimeMillis() - recordStart) / 10000F)), y + 154, 0xFFE5484D);
+            button(g, x + 8, y + 158, W - 16, 15, ROW, Video.front ? "Камера: фронтальная" : "Камера: задняя", Video::flip);
+            text(g, "Зажмите мышь, чтобы крутить головой", y + 200, 0xFFAAB0C0);
         } else {
             Video.stop();
-            if (recording.equals("v")) text(g, "Говорите... (до 30 с)", y + 168, 0xFFE5484D);
-            else if (Video.remote() != null) circle(g, x + W / 2 - 48, y + 60);
+            if (recording.equals("v"))
+                text(g, "Запись " + clock(Math.min(passed, 30)) + " / 0:30", y + 168, 0xFFE5484D);
+            else if (Video.remote() != null) circle(g, Video.remote(), x + W / 2 - 48, y + 60);
         }
-        if (!state.getBoolean("canWrite")) return;
+        if (!canWrite) return;
         if (recording.isEmpty()) {
             button(g, x + 8, y + 179, 80, 15, ROW, "Голосовое", () -> send("tg_rec", "v", ""));
             button(g, x + 92, y + 179, 80, 15, ROW, "Кружок", () -> send("tg_rec", "c", ""));
+            field(g, first, y + 198, "Сообщение, Enter", pt);
         } else {
             button(g, x + 8, y + 179, 80, 15, BLUE, "Отправить", () -> send("tg_stop", "", ""));
             button(g, x + 92, y + 179, 80, 15, ROW, "Отмена", () -> send("tg_cancel", "", ""));
         }
-        field(g, first, y + 198, "Сообщение, Enter", pt);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
+        if (state.getString("recording").equals("c") && minecraft.player != null) {
+            minecraft.player.turn(dx * 4, dy * 4);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dx, dy);
     }
 
     /** Квадратная середина кадра, углы закрашены, получается круг. */
-    private void circle(GuiGraphics g, int cx, int cy) {
-        g.blit(Video.remote(), cx, cy, 96, 96, 12, 0, 72, 72, Net.VIDEO_W, Net.VIDEO_H);
+    private void circle(GuiGraphics g, net.minecraft.resources.ResourceLocation picture, int cx, int cy) {
+        g.blit(picture, cx, cy, 96, 96, 12, 0, 72, 72, Net.VIDEO_W, Net.VIDEO_H);
         for (int row = 0; row < 96; row++) {
             double d = row + 0.5 - 48;
             int cut = 48 - (int) Math.sqrt(48 * 48 - d * d);
@@ -228,7 +317,8 @@ public class TelegramScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double dx, double dy) {
-        if (scroll >= 0) scroll = Math.max(0, scroll - (int) Math.signum(dy));
+        int step = (int) Math.signum(dy);
+        scroll = Math.max(0, scroll + (state.getString("open").isEmpty() ? -step : step));
         return true;
     }
 

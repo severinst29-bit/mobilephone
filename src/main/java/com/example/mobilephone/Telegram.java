@@ -2,6 +2,7 @@ package com.example.mobilephone;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -56,12 +57,23 @@ final class Telegram {
     static boolean frame(UUID id, byte[] data) {
         Media r = RECORDING.get(id);
         if (r == null || !r.circle) return false;
-        if (r.frames.size() < 40) r.frames.add(data);
+        if (r.frames.size() < 50) r.frames.add(data);
         return true;
     }
 
     static void tick(MinecraftServer server) {
         if (++ticks % 4 != 0) return;
+        long now = System.currentTimeMillis();
+        for (Map.Entry<UUID, Media> entry : new ArrayList<>(RECORDING.entrySet())) {
+            Media r = entry.getValue();
+            if (now - r.started < (r.circle ? 10_000 : 30_000)) continue;
+            ServerPlayer p = server.getPlayerList().getPlayer(entry.getKey());
+            if (p == null) { RECORDING.remove(entry.getKey()); continue; }
+            PhoneData data = PhoneData.get(server);
+            String note = finish(p, data);
+            data.setDirty();
+            send(p, data, note, "");
+        }
         PLAYING.entrySet().removeIf(entry -> {
             ServerPlayer p = server.getPlayerList().getPlayer(entry.getKey());
             if (p == null || !entry.getValue().hasNext()) return true;
@@ -165,7 +177,34 @@ final class Telegram {
                     }
                 }
                 case "tg_send" -> {
-                    if (chat != null && !a.isEmpty()) note = post(p, data, open, a, "");
+                    if (chat != null && !a.isEmpty()) note = post(p, data, open, a, "", 0, null);
+                }
+                case "tg_poll" -> {
+                    if (chat == null || chat.getString("type").equals("p")) break;
+                    ListTag options = new ListTag();
+                    for (String option : b.split("\\|"))
+                        if (!option.isBlank() && options.size() < 5) options.add(StringTag.valueOf(option.trim()));
+                    if (a.isEmpty() || options.size() < 2) { note = "Нужен вопрос и минимум 2 ответа"; break; }
+                    CompoundTag poll = new CompoundTag();
+                    poll.put("options", options);
+                    poll.put("votes", new CompoundTag());
+                    note = post(p, data, open, "Опрос: " + a, "", 0, poll);
+                }
+                case "tg_vote" -> {
+                    if (chat == null || !b.matches("[0-4]")) break;
+                    ListTag messages = chat.getList("messages", Tag.TAG_COMPOUND);
+                    for (int i = 0; i < messages.size(); i++) {
+                        CompoundTag msg = messages.getCompound(i);
+                        if (!msg.getString("mid").equals(a) || !msg.contains("poll")) continue;
+                        CompoundTag poll = msg.getCompound("poll");
+                        int choice = Integer.parseInt(b);
+                        if (choice < poll.getList("options", Tag.TAG_STRING).size())
+                            poll.getCompound("votes").putInt(id.toString(), choice);
+                    }
+                    for (String member : chat.getCompound("members").getAllKeys()) {
+                        UUID other = UUID.fromString(member);
+                        if (!other.equals(id)) push(p, data, other, "");
+                    }
                 }
                 case "tg_rec" -> {
                     if (chat == null) break;
@@ -176,20 +215,7 @@ final class Telegram {
                     RECORDING.put(id, r);
                 }
                 case "tg_cancel" -> RECORDING.remove(id);
-                case "tg_stop" -> {
-                    Media r = RECORDING.remove(id);
-                    if (r == null || !member(data, r.chat, id)) break;
-                    if (r.circle ? r.frames.isEmpty() : r.audio.isEmpty()) {
-                        note = "Ничего не записалось";
-                        break;
-                    }
-                    String key = UUID.randomUUID().toString();
-                    MEDIA.put(key, r);
-                    if (MEDIA.size() > 40) MEDIA.remove(MEDIA.keySet().iterator().next());
-                    long seconds = Math.max(1, (now - r.started) / 1000);
-                    seconds = Math.min(seconds, r.circle ? 8 : 30);
-                    note = post(p, data, r.chat, (r.circle ? "(o) Кружок " : "> Голосовое ") + seconds + " с", key);
-                }
+                case "tg_stop" -> note = finish(p, data);
                 case "tg_play" -> {
                     Media r = MEDIA.get(a);
                     if (r == null) note = "Запись удалена после перезапуска";
@@ -206,7 +232,20 @@ final class Telegram {
         send(p, data, note, "");
     }
 
-    private static String post(ServerPlayer p, PhoneData data, String key, String text, String media) {
+    private static String finish(ServerPlayer p, PhoneData data) {
+        Media r = RECORDING.remove(p.getUUID());
+        if (r == null || !member(data, r.chat, p.getUUID())) return "";
+        if (r.circle ? r.frames.isEmpty() : r.audio.isEmpty()) return "Ничего не записалось";
+        String key = UUID.randomUUID().toString();
+        MEDIA.put(key, r);
+        if (MEDIA.size() > 40) MEDIA.remove(MEDIA.keySet().iterator().next());
+        long seconds = Math.max(1, Math.round((System.currentTimeMillis() - r.started) / 1000.0));
+        seconds = Math.min(seconds, r.circle ? 10 : 30);
+        return post(p, data, r.chat, r.circle ? "(o) Кружок" : "> Голосовое", key, (int) seconds, null);
+    }
+
+    private static String post(ServerPlayer p, PhoneData data, String key, String text, String media,
+                               int seconds, CompoundTag poll) {
         UUID id = p.getUUID();
         CompoundTag chat = data.chats.getCompound(key);
         if (chat.getString("type").equals("c") && !chat.getString("owner").equals(id.toString()))
@@ -217,6 +256,9 @@ final class Telegram {
         msg.putString("from", name);
         msg.putString("text", text);
         msg.putString("media", media);
+        msg.putInt("seconds", seconds);
+        msg.putString("mid", UUID.randomUUID().toString());
+        if (poll != null) msg.put("poll", poll);
         msg.putLong("time", System.currentTimeMillis());
         messages.add(msg);
         while (messages.size() > 100) messages.remove(0);
@@ -297,7 +339,18 @@ final class Telegram {
         if (member(data, open, id)) {
             CompoundTag chat = data.chats.getCompound(open);
             ListTag all = chat.getList("messages", Tag.TAG_COMPOUND), last = new ListTag();
-            for (int i = Math.max(0, all.size() - 30); i < all.size(); i++) last.add(all.getCompound(i).copy());
+            for (int i = Math.max(0, all.size() - 30); i < all.size(); i++) {
+                CompoundTag msg = all.getCompound(i).copy();
+                if (msg.contains("poll")) {
+                    CompoundTag poll = msg.getCompound("poll"), votes = poll.getCompound("votes");
+                    int[] counts = new int[5];
+                    for (String voter : votes.getAllKeys()) counts[votes.getInt(voter)]++;
+                    poll.putIntArray("counts", counts);
+                    poll.putInt("mine", votes.contains(id.toString()) ? votes.getInt(id.toString()) : -1);
+                    poll.remove("votes");
+                }
+                last.add(msg);
+            }
             tg.putString("open", open);
             tg.putString("title", title(data, chat, id));
             tg.putString("type", chat.getString("type"));
