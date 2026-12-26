@@ -23,6 +23,9 @@ public class MobilePhone {
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, ID);
     public static final RegistryObject<Item> PHONE = ITEMS.register("phone", PhoneItem::new);
 
+    public static final RegistryObject<Item> PRINTER = ITEMS.register("printer",
+            () -> new Item(new Item.Properties().stacksTo(1)));
+
     public MobilePhone(FMLJavaModLoadingContext context) {
         ITEMS.register(context.getModEventBus());
         Net.register();

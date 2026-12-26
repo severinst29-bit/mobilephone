@@ -25,7 +25,8 @@ public class TelegramScreen extends Screen {
     private final EditBox[] poll = new EditBox[6];
     private String lastRecording = "", playing = "";
     private long recordStart, playStart;
-    private int playSeconds;
+    private String selected = "", selectedText = "", editing = "", viewing = "";
+    private boolean selectedMine;
     private String view = "";
     private int x, y, mx, my, scroll;
 
@@ -96,6 +97,7 @@ public class TelegramScreen extends Screen {
             second.setValue("");
             setFocused(null);
             scroll = 0;
+            selected = editing = viewing = "";
             for (EditBox box : poll) box.setValue("");
         }
         float t = Math.min(1F, (System.currentTimeMillis() - opened) / 200F);
@@ -141,7 +143,7 @@ public class TelegramScreen extends Screen {
 
     private void chats(GuiGraphics g, float pt) {
         field(g, first, y + 24, "Поиск, @username, название", pt);
-        button(g, x + 8, y + 42, 52, 15, ROW, "Написать", () -> send("tg_dm", first.getValue(), ""));
+        button(g, x + 8, y + 42, 52, 15, ROW, "Написать", () -> send(first.getValue().startsWith("tg/") ? "tg_join" : "tg_dm", first.getValue(), ""));
         button(g, x + 64, y + 42, 52, 15, ROW, "+Группа", () -> send("tg_new", "g", first.getValue()));
         button(g, x + 120, y + 42, 52, 15, ROW, "+Канал", () -> send("tg_new", "c", first.getValue()));
         ListTag all = state.getList("chats", Tag.TAG_COMPOUND);
@@ -165,7 +167,9 @@ public class TelegramScreen extends Screen {
         text(g, "Номер: " + state.getString("number"), y + 60, 0xFFAAB0C0);
         field(g, first, y + 80, "Новое имя", pt);
         button(g, x + 8, y + 100, W - 16, 17, BLUE, "Сохранить", () -> send("tg_name", first.getValue(), ""));
-        button(g, x + 8, y + 122, W - 16, 17, ROW, "Назад", () -> profile = false);
+        button(g, x + 8, y + 122, W - 16, 17, ROW, "Скопировать @username",
+                () -> minecraft.keyboardHandler.setClipboard("@" + state.getString("user")));
+        button(g, x + 8, y + 144, W - 16, 17, ROW, "Назад", () -> profile = false);
     }
 
     private record Row(FormattedCharSequence text, int color, Runnable click) {}
@@ -196,6 +200,23 @@ public class TelegramScreen extends Screen {
             field(g, second, y + 50, "@username участника", pt);
             button(g, x + 8, y + 72, W - 16, 17, BLUE, "Добавить", () -> send("tg_add", second.getValue(), ""));
             button(g, x + 8, y + 94, W - 16, 17, 0xFFE5484D, "Покинуть", () -> send("tg_leave", "", ""));
+            if (state.getString("type").equals("c")) {
+                String link = "tg/" + state.getString("link");
+                button(g, x + 8, y + 120, W - 16, 17, ROW, "Копировать " + link,
+                        () -> minecraft.keyboardHandler.setClipboard(link));
+                if (state.getBoolean("owner"))
+                    button(g, x + 8, y + 142, W - 16, 17, ROW, "Напечатать код канала", () -> send("tg_print", "link", ""));
+            }
+            return;
+        }
+        if (!viewing.isEmpty()) {
+            if (Video.remote() != null)
+                g.blit(Video.remote(), x + 26, y + 50, 128, 96, 0, 0, Net.VIDEO_W, Net.VIDEO_H, Net.VIDEO_W, Net.VIDEO_H);
+            button(g, x + 8, y + 160, W - 16, 17, BLUE, "Напечатать", () -> send("tg_print", viewing, ""));
+            button(g, x + 8, y + 182, W - 16, 17, ROW, "Закрыть", () -> {
+                viewing = "";
+                Video.forget();
+            });
             return;
         }
         if (pollPage) {
@@ -226,13 +247,27 @@ public class TelegramScreen extends Screen {
                 boolean now = media.equals(playing) && passed <= length;
                 add(rows, m.getString("text") + "  " + (now ? clock(Math.min(passed, length)) + " / " : "") + clock(length), BLUE, () -> {
                     playing = media;
-                    playSeconds = length;
                     playStart = System.currentTimeMillis();
                     Video.forget();
                     send("tg_play", media, "");
                 });
+            } else if (m.getBoolean("isPhoto")) {
+                String mid = m.getString("mid");
+                add(rows, "[Фото] нажмите, чтобы открыть", BLUE, () -> {
+                    viewing = mid;
+                    Video.forget();
+                    Video.hold = true;
+                    send("tg_view", mid, "");
+                });
             } else {
-                add(rows, m.getString("text"), 0xFFFFFFFF, null);
+                String mid = m.getString("mid"), body = m.getString("text");
+                boolean mine = m.getBoolean("mine");
+                add(rows, body + (m.getBoolean("edited") ? " (редактировано)" : ""),
+                        mid.equals(selected) ? 0xFFFFD166 : 0xFFFFFFFF, () -> {
+                    selected = mid;
+                    selectedText = body;
+                    selectedMine = mine;
+                });
             }
             if (m.contains("poll")) {
                 CompoundTag p = m.getCompound("poll");
@@ -275,9 +310,31 @@ public class TelegramScreen extends Screen {
         }
         if (!canWrite) return;
         if (recording.isEmpty()) {
-            button(g, x + 8, y + 179, 80, 15, ROW, "Голосовое", () -> send("tg_rec", "v", ""));
-            button(g, x + 92, y + 179, 80, 15, ROW, "Кружок", () -> send("tg_rec", "c", ""));
-            field(g, first, y + 198, "Сообщение, Enter", pt);
+            if (!selected.isEmpty()) {
+                button(g, x + 8, y + 179, 74, 15, BLUE, "Копировать", () -> {
+                    minecraft.keyboardHandler.setClipboard(selectedText);
+                    selected = "";
+                });
+                if (selectedMine) button(g, x + 85, y + 179, 66, 15, ROW, "Изменить", () -> {
+                    editing = selected;
+                    first.setValue(selectedText);
+                    setFocused(first);
+                    selected = "";
+                });
+                button(g, x + 154, y + 179, 18, 15, ROW, "x", () -> selected = "");
+            } else {
+                button(g, x + 8, y + 179, 62, 15, ROW, "Голосовое", () -> send("tg_rec", "v", ""));
+                button(g, x + 73, y + 179, 50, 15, ROW, "Кружок", () -> send("tg_rec", "c", ""));
+                button(g, x + 126, y + 179, 46, 15, ROW, "Фото", () -> {
+                    byte[] photo = Video.lastPhoto();
+                    if (photo == null) state.putString("note", "Сначала сделайте снимок камерой");
+                    else {
+                        send("tg_photo", "", "");
+                        Net.CHANNEL.send(new Net.VideoUp(photo), PacketDistributor.SERVER.noArg());
+                    }
+                });
+            }
+            field(g, first, y + 198, editing.isEmpty() ? "Сообщение, Enter" : "Изменить, Enter", pt);
         } else {
             button(g, x + 8, y + 179, 80, 15, BLUE, "Отправить", () -> send("tg_stop", "", ""));
             button(g, x + 92, y + 179, 80, 15, ROW, "Отмена", () -> send("tg_cancel", "", ""));
@@ -309,6 +366,7 @@ public class TelegramScreen extends Screen {
         if (button == 0)
             for (Hit h : List.copyOf(hits))
                 if (mouseX >= h.x && mouseX < h.x + h.w && mouseY >= h.y && mouseY < h.y + h.h) {
+                    setFocused(null);
                     h.run.run();
                     return true;
                 }
@@ -325,7 +383,9 @@ public class TelegramScreen extends Screen {
     @Override
     public boolean keyPressed(int key, int scan, int mods) {
         if ((key == 257 || key == 335) && getFocused() == first && !state.getString("open").isEmpty()) {
-            send("tg_send", first.getValue(), "");
+            if (editing.isEmpty()) send("tg_send", first.getValue(), "");
+            else send("tg_edit", editing, first.getValue());
+            editing = "";
             first.setValue("");
             return true;
         }

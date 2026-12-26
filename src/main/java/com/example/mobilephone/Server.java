@@ -30,7 +30,7 @@ public final class Server {
 
     /** Кадр получает только собеседник в принятом вызове, не чаще ~6 раз в секунду. */
     static void video(ServerPlayer p, byte[] data) {
-        if (data.length == Net.FRAME && Telegram.frame(p.getUUID(), data)) return;
+        if (data.length == Net.FRAME && (Telegram.frame(p, data) || Telegram.frame(p.getUUID(), data))) return;
         Call c = CALLS.get(p.getUUID());
         if (c == null || !c.active || data.length != Net.FRAME) return;
         long now = System.currentTimeMillis();

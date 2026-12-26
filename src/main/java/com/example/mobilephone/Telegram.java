@@ -39,9 +39,10 @@ final class Telegram {
     private static final Map<String, Media> MEDIA = new LinkedHashMap<>();
     private static final Map<UUID, Iterator<byte[]>> PLAYING = new HashMap<>();
     private static int ticks;
+    private static final Map<UUID, String> PHOTO = new HashMap<>();
 
     static void reset() {
-        PENDING.clear(); OPEN.clear(); RECORDING.clear(); MEDIA.clear(); PLAYING.clear();
+        PENDING.clear(); OPEN.clear(); RECORDING.clear(); MEDIA.clear(); PLAYING.clear(); PHOTO.clear();
     }
 
     static void cancel(UUID id) { RECORDING.remove(id); PLAYING.remove(id); }
@@ -52,6 +53,29 @@ final class Telegram {
         if (r == null) return false;
         if (r.audio.size() < 1500) r.audio.add(opus.clone());
         return true;
+    }
+
+    static boolean frame(ServerPlayer p, byte[] frame) {
+        String target = PHOTO.remove(p.getUUID());
+        if (target == null) return false;
+        PhoneData data = PhoneData.get(p.server);
+        if (member(data, target, p.getUUID())) {
+            String note = post(p, data, target, "[Фото]", "", 0, null);
+            if (note.isEmpty()) {
+                ListTag messages = data.chats.getCompound(target).getList("messages", Tag.TAG_COMPOUND);
+                messages.getCompound(messages.size() - 1).putByteArray("photo", frame);
+                data.setDirty();
+            }
+            send(p, data, note, "");
+        }
+        return true;
+    }
+
+    private static CompoundTag message(CompoundTag chat, String mid) {
+        ListTag messages = chat.getList("messages", Tag.TAG_COMPOUND);
+        for (int i = 0; i < messages.size(); i++)
+            if (messages.getCompound(i).getString("mid").equals(mid)) return messages.getCompound(i);
+        return null;
     }
 
     static boolean frame(UUID id, byte[] data) {
@@ -216,6 +240,49 @@ final class Telegram {
                 }
                 case "tg_cancel" -> RECORDING.remove(id);
                 case "tg_stop" -> note = finish(p, data);
+                case "tg_photo" -> { if (chat != null) PHOTO.put(id, open); }
+                case "tg_view", "tg_print" -> {
+                    if (chat == null) break;
+                    if (m.type().equals("tg_print") && !Printer.has(p)) { note = "Нужен принтер в инвентаре"; break; }
+                    if (a.equals("link")) {
+                        if (chat.getString("owner").equals(id.toString()) && chat.getString("type").equals("c")) {
+                            Printer.code(p, chat.getString("link"), chat.getString("title"));
+                            note = "Напечатано";
+                        }
+                        break;
+                    }
+                    CompoundTag msg = message(chat, a);
+                    if (msg == null || msg.getByteArray("photo").length != Net.FRAME) break;
+                    if (m.type().equals("tg_view"))
+                        Net.CHANNEL.send(new Net.VideoDown(msg.getByteArray("photo")), PacketDistributor.PLAYER.with(p));
+                    else {
+                        Printer.photo(p, msg.getByteArray("photo"));
+                        note = "Напечатано";
+                    }
+                }
+                case "tg_edit" -> {
+                    if (chat == null || b.isEmpty()) break;
+                    CompoundTag msg = message(chat, a);
+                    if (msg == null || !msg.getString("sender").equals(id.toString()) || msg.contains("poll")
+                            || msg.contains("photo") || !msg.getString("media").isEmpty()) break;
+                    msg.putString("text", b);
+                    msg.putBoolean("edited", true);
+                    for (String member : chat.getCompound("members").getAllKeys()) {
+                        UUID other = UUID.fromString(member);
+                        if (!other.equals(id)) push(p, data, other, "");
+                    }
+                }
+                case "tg_join" -> {
+                    String link = a.startsWith("tg/") ? a.substring(3) : a;
+                    note = "Канал по ссылке не найден";
+                    for (String key : data.chats.getAllKeys()) {
+                        CompoundTag c = data.chats.getCompound(key);
+                        if (link.isEmpty() || !c.getString("link").equals(link)) continue;
+                        c.getCompound("members").putBoolean(id.toString(), true);
+                        OPEN.put(id, key);
+                        note = "";
+                    }
+                }
                 case "tg_play" -> {
                     Media r = MEDIA.get(a);
                     if (r == null) note = "Запись удалена после перезапуска";
@@ -254,6 +321,7 @@ final class Telegram {
         ListTag messages = chat.getList("messages", Tag.TAG_COMPOUND);
         CompoundTag msg = new CompoundTag();
         msg.putString("from", name);
+        msg.putString("sender", id.toString());
         msg.putString("text", text);
         msg.putString("media", media);
         msg.putInt("seconds", seconds);
@@ -341,6 +409,12 @@ final class Telegram {
             ListTag all = chat.getList("messages", Tag.TAG_COMPOUND), last = new ListTag();
             for (int i = Math.max(0, all.size() - 30); i < all.size(); i++) {
                 CompoundTag msg = all.getCompound(i).copy();
+                msg.putBoolean("mine", msg.getString("sender").equals(id.toString()));
+                msg.remove("sender");
+                if (msg.contains("photo")) {
+                    msg.remove("photo");
+                    msg.putBoolean("isPhoto", true);
+                }
                 if (msg.contains("poll")) {
                     CompoundTag poll = msg.getCompound("poll"), votes = poll.getCompound("votes");
                     int[] counts = new int[5];
@@ -352,6 +426,12 @@ final class Telegram {
                 last.add(msg);
             }
             tg.putString("open", open);
+            if (chat.getString("type").equals("c") && chat.getString("link").isEmpty()) {
+                chat.putString("link", UUID.randomUUID().toString().substring(0, 8));
+                data.setDirty();
+            }
+            tg.putString("link", chat.getString("link"));
+            tg.putBoolean("owner", chat.getString("owner").equals(id.toString()));
             tg.putString("title", title(data, chat, id));
             tg.putString("type", chat.getString("type"));
             tg.putBoolean("canWrite", !chat.getString("type").equals("c") || chat.getString("owner").equals(id.toString()));

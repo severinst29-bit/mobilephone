@@ -11,7 +11,7 @@ import net.minecraftforge.network.PacketDistributor;
 
 /** Видеозвонок: уменьшенный кадр своего вида уходит собеседнику. */
 final class Video {
-    static boolean on, front = true;
+    static boolean on, front = true, hold;
     private static CameraType before;
     private static boolean hidGui;
     private static long sent, received;
@@ -50,8 +50,31 @@ final class Video {
         long now = System.currentTimeMillis();
         if (!on || now - sent < 200) return;
         sent = now;
-        byte[] data = new byte[Net.FRAME];
+        byte[] data;
         try (NativeImage full = Screenshot.takeScreenshot(Minecraft.getInstance().getMainRenderTarget())) {
+            data = encode(full);
+        }
+        load(1, data);
+        captured = now;
+        Net.CHANNEL.send(new Net.VideoUp(data), PacketDistributor.SERVER.noArg());
+    }
+
+    /** Последний снимок из папки screenshots, или null. */
+    static byte[] lastPhoto() {
+        java.io.File[] files = new java.io.File(Minecraft.getInstance().gameDirectory, "screenshots")
+                .listFiles((dir, name) -> name.endsWith(".png"));
+        if (files == null || files.length == 0) return null;
+        java.io.File newest = java.util.Arrays.stream(files)
+                .max(java.util.Comparator.comparingLong(java.io.File::lastModified)).get();
+        try (java.io.InputStream in = new java.io.FileInputStream(newest); NativeImage image = NativeImage.read(in)) {
+            return encode(image);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    private static byte[] encode(NativeImage full) {
+        byte[] data = new byte[Net.FRAME];
             int h = Math.min(full.getHeight(), full.getWidth() * 3 / 4), w = h * 4 / 3;
             int left = (full.getWidth() - w) / 2, top = (full.getHeight() - h) / 2, i = 0;
             for (int y = 0; y < Net.VIDEO_H; y++)
@@ -61,10 +84,7 @@ final class Video {
                     data[i++] = (byte) (c >> 8);
                     data[i++] = (byte) c;
                 }
-        }
-        load(1, data);
-        captured = now;
-        Net.CHANNEL.send(new Net.VideoUp(data), PacketDistributor.SERVER.noArg());
+        return data;
     }
 
     static void receive(byte[] data) {
@@ -92,12 +112,12 @@ final class Video {
 
     /** Кадр собеседника или null, если его камера выключена. */
     static ResourceLocation remote() {
-        return System.currentTimeMillis() - received < 1500 ? locations[0] : null;
+        return received > 0 && (hold || System.currentTimeMillis() - received < 1500) ? locations[0] : null;
     }
 
     static ResourceLocation preview() {
         return on && System.currentTimeMillis() - captured < 1500 ? locations[1] : null;
     }
 
-    static void forget() { received = 0; }
+    static void forget() { received = 0; hold = false; }
 }
